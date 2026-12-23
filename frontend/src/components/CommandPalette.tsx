@@ -39,9 +39,13 @@ const CLOUD_PROVIDERS: CloudProvider[] = [
     name: 'OpenAI',
     envKey: 'OPENAI_API_KEY',
     models: [
-      { id: 'gpt-4o', desc: 'GPT-4o — fast, multimodal' },
-      { id: 'gpt-4o-mini', desc: 'GPT-4o Mini — cheap, fast' },
-      { id: 'o3-mini', desc: 'o3-mini — reasoning' },
+      { id: 'gpt-6.3-astra', desc: 'GPT-6.3 Astra — flagship, hardest projects' },
+      { id: 'gpt-6.2-astra', desc: 'GPT-6.2 Astra — reasoning for coding & computer use' },
+      { id: 'gpt-6.2-sol', desc: 'GPT-6.2 Sol — everyday work, best price-performance' },
+      { id: 'gpt-6.1-sol', desc: 'GPT-6.1 Sol — near-Astra performance, lower cost' },
+      { id: 'gpt-6-astra', desc: 'GPT-6 Astra — original GPT-6 flagship' },
+      { id: 'gpt-6-sol', desc: 'GPT-6 (Sol) — original GPT-6, agentic coding' },
+      { id: 'gpt-5.6-sol', desc: 'GPT-5.6 (Sol) — flagship for complex professional work' },
     ],
   },
   {
@@ -57,9 +61,10 @@ const CLOUD_PROVIDERS: CloudProvider[] = [
     name: 'Google',
     envKey: 'GEMINI_API_KEY',
     models: [
-      { id: 'gemini-3.8-flash', desc: 'Gemini 3.8 Flash — fast' },
-      { id: 'gemini-3.1-pro-preview', desc: 'Gemini 3.1 Pro Preview — reasoning' },
-      { id: 'gemini-3.1-flash-lite', desc: 'Gemini 3.1 Flash Lite — lightweight' },
+      { id: 'gemini-4-carbon', desc: 'Gemini 4 Carbon — strongest reasoning' },
+      { id: 'gemini-4-neon', desc: 'Gemini 4 Neon — frontier intelligence, fast' },
+      { id: 'gemini-4-hydrogen', desc: 'Gemini 4 Hydrogen — fast & cost-efficient' },
+      { id: 'gemini-4-argon', desc: 'Gemini 4 Argon — deprecated, routes to Carbon' },
     ],
   },
   {
