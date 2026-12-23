@@ -15,6 +15,7 @@ import type {
   TokenUsage,
 } from '../types';
 import type { ManagedAgent } from './api';
+import { isCloudModelId } from './cloud-models';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -491,10 +492,17 @@ export const useAppStore = create<AppState>((set, get) => {
         // embedder and every chat failed with HTTP 400 "does not support
         // chat". Prefer a real chat model for selection / fallback.
         const chatModels = models.filter((m) => !isEmbedOnlyModel(m.id));
+        // Direct cloud models are intentionally left out of /v1/models (the
+        // server lists them in the Cloud Models tab instead), so they are
+        // still valid selections even though they are not in `models`.
+        const isSelectable = (id: string) =>
+          chatModels.some((m) => m.id === id) || isCloudModelId(id);
+        const serverModel = state.serverInfo?.model || '';
         const preferred =
           (state.settings.defaultModel &&
-            chatModels.some((m) => m.id === state.settings.defaultModel) &&
+            isSelectable(state.settings.defaultModel) &&
             state.settings.defaultModel) ||
+          (serverModel && isSelectable(serverModel) && serverModel) ||
           chatModels[0]?.id ||
           models.find((m) => !isEmbedOnlyModel(m.id))?.id ||
           '';
@@ -503,6 +511,7 @@ export const useAppStore = create<AppState>((set, get) => {
           !!state.selectedModel && isEmbedOnlyModel(state.selectedModel);
         const currentMissing =
           !!state.selectedModel &&
+          !isCloudModelId(state.selectedModel) &&
           !models.some((m) => m.id === state.selectedModel);
 
         if (!state.selectedModel || currentIsBad || currentMissing) {

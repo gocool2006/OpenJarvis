@@ -1332,6 +1332,33 @@ async def delete_model(model_name: str, request: Request):
     return {"status": "deleted", "model": model_name}
 
 
+@router.get("/v1/cloud/status")
+async def cloud_key_status() -> dict:
+    """Report which cloud providers have an API key configured (booleans only).
+
+    Reads the same key sources as the cloud router (process environment plus
+    the legacy ``cloud-keys.env`` fallback) and never returns secret values,
+    so the web UI can show which cloud models are ready to use without
+    requiring the desktop key store.
+    """
+    from openjarvis.server.cloud_router import _load_keys
+
+    keys = await asyncio.to_thread(_load_keys)
+
+    def _has(*names: str) -> bool:
+        return any(bool((keys.get(name) or "").strip()) for name in names)
+
+    return {
+        "providers": {
+            "OPENAI_API_KEY": _has("OPENAI_API_KEY"),
+            "ANTHROPIC_API_KEY": _has("ANTHROPIC_API_KEY"),
+            "GEMINI_API_KEY": _has("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "OPENROUTER_API_KEY": _has("OPENROUTER_API_KEY"),
+            "ATLASCLOUD_API_KEY": _has("ATLASCLOUD_API_KEY"),
+        }
+    }
+
+
 @router.post("/v1/cloud/reload")
 async def reload_cloud_engine(request: Request):
     """Hot-reload cloud API keys and (re-)initialize the cloud engine.

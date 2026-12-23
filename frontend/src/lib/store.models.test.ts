@@ -61,4 +61,28 @@ describe('setModels', () => {
 
     expect(useAppStore.getState().selectedModel).toBe('qwen3.5:4b');
   });
+
+  it('keeps a direct cloud model selected even though /v1/models omits it', async () => {
+    const { useAppStore } = await import('./store');
+    useAppStore.getState().setSelectedModel('gpt-6.2-sol');
+
+    useAppStore.getState().setModels([model('qwen3.5:9b'), model('qwen3.5:4b')]);
+
+    expect(useAppStore.getState().selectedModel).toBe('gpt-6.2-sol');
+  });
+
+  it('prefers the server default cloud model when nothing is selected', async () => {
+    const { useAppStore } = await import('./store');
+    useAppStore.getState().setServerInfo({
+      model: 'gpt-6.2-sol',
+      agent: 'simple',
+      engine: 'multi',
+    });
+
+    useAppStore.getState().setModels([
+      { ...model('nvidia/llama-3.3-nemotron-super-49b-v1.5'), owned_by: 'nim' },
+    ]);
+
+    expect(useAppStore.getState().selectedModel).toBe('gpt-6.2-sol');
+  });
 });

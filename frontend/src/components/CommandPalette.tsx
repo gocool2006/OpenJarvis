@@ -8,8 +8,10 @@ import {
   preloadModel,
   isTauri,
   getCloudKeyStatus,
+  getServerCloudStatus,
   saveCloudKey,
 } from '../lib/api';
+import { CLOUD_PROVIDERS, type CloudProvider } from '../lib/cloud-models';
 
 /** Popular models that users can download from the catalogue. */
 const CATALOGUE_MODELS = [
@@ -27,66 +29,6 @@ const CATALOGUE_MODELS = [
   { id: 'phi4:latest', size: '~9.1 GB', desc: 'Phi-4 14B' },
 ];
 
-/** Cloud provider definitions */
-interface CloudProvider {
-  name: string;
-  envKey: string;
-  models: Array<{ id: string; desc: string }>;
-}
-
-const CLOUD_PROVIDERS: CloudProvider[] = [
-  {
-    name: 'OpenAI',
-    envKey: 'OPENAI_API_KEY',
-    models: [
-      { id: 'gpt-6.3-astra', desc: 'GPT-6.3 Astra — flagship, hardest projects' },
-      { id: 'gpt-6.2-astra', desc: 'GPT-6.2 Astra — reasoning for coding & computer use' },
-      { id: 'gpt-6.2-sol', desc: 'GPT-6.2 Sol — everyday work, best price-performance' },
-      { id: 'gpt-6.1-sol', desc: 'GPT-6.1 Sol — near-Astra performance, lower cost' },
-      { id: 'gpt-6-astra', desc: 'GPT-6 Astra — original GPT-6 flagship' },
-      { id: 'gpt-6-sol', desc: 'GPT-6 (Sol) — original GPT-6, agentic coding' },
-      { id: 'gpt-5.6-sol', desc: 'GPT-5.6 (Sol) — flagship for complex professional work' },
-    ],
-  },
-  {
-    name: 'Anthropic',
-    envKey: 'ANTHROPIC_API_KEY',
-    models: [
-      { id: 'claude-sonnet-4-6', desc: 'Claude Sonnet 4.6 — balanced' },
-      { id: 'claude-opus-4-6', desc: 'Claude Opus 4.6 — most capable' },
-      { id: 'claude-haiku-4-5', desc: 'Claude Haiku 4.5 — fastest' },
-    ],
-  },
-  {
-    name: 'Google',
-    envKey: 'GEMINI_API_KEY',
-    models: [
-      { id: 'gemini-4-carbon', desc: 'Gemini 4 Carbon — strongest reasoning' },
-      { id: 'gemini-4-neon', desc: 'Gemini 4 Neon — frontier intelligence, fast' },
-      { id: 'gemini-4-hydrogen', desc: 'Gemini 4 Hydrogen — fast & cost-efficient' },
-      { id: 'gemini-4-argon', desc: 'Gemini 4 Argon — deprecated, routes to Carbon' },
-    ],
-  },
-  {
-    name: 'OpenRouter',
-    envKey: 'OPENROUTER_API_KEY',
-    models: [
-      { id: 'openrouter/auto', desc: 'Auto — best model for the task' },
-      { id: 'openrouter/anthropic/claude-sonnet-4.5', desc: 'Claude Sonnet 4.5 via OpenRouter' },
-      { id: 'openrouter/deepseek/deepseek-r1-0528', desc: 'DeepSeek R1 via OpenRouter' },
-    ],
-  },
-  {
-    name: 'Atlas Cloud',
-    envKey: 'ATLASCLOUD_API_KEY',
-    models: [
-      { id: 'atlascloud/openai/gpt-4.1-mini', desc: 'GPT-4.1 Mini via Atlas Cloud' },
-      { id: 'atlascloud/deepseek-ai/deepseek-v3.2', desc: 'DeepSeek V3.2 via Atlas Cloud' },
-      { id: 'atlascloud/Qwen/Qwen3-235B-A22B-Instruct-2507', desc: 'Qwen3 235B via Atlas Cloud' },
-    ],
-  },
-];
-
 type Tab = 'installed' | 'catalogue' | 'cloud';
 
 export function CommandPalette() {
@@ -100,7 +42,7 @@ export function CommandPalette() {
   const [customModel, setCustomModel] = useState('');
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
-  const [cloudKeyStatus, setCloudKeyStatus] = useState<Record<string, boolean>>({});
+  const [cloudKeyStatus, setCloudKeyStatus] = useState<Record<string, boolean> | null>(null);
   const [cloudKeyError, setCloudKeyError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -116,7 +58,9 @@ export function CommandPalette() {
 
   const refreshCloudKeyStatus = useCallback(async () => {
     if (!desktopKeyStorage) {
-      setCloudKeyStatus({});
+      // Web UI: cloud keys live in the server environment, so ask the
+      // backend which providers are configured (null = endpoint unavailable).
+      setCloudKeyStatus(await getServerCloudStatus());
       return;
     }
     try {
@@ -160,6 +104,7 @@ export function CommandPalette() {
   const handleSelect = async (modelId: string, owner?: string) => {
     const previousModel = selectedModel;
     setSelectedModel(modelId);
+    useAppStore.getState().updateSettings({ defaultModel: modelId });
     setCommandPaletteOpen(false);
 
     if (modelId !== previousModel) {
@@ -478,7 +423,7 @@ export function CommandPalette() {
 
               {CLOUD_PROVIDERS.map((provider) => {
                 const key = apiKeys[provider.envKey] || '';
-                const hasSavedKey = !!cloudKeyStatus[provider.envKey];
+                const hasSavedKey = !!cloudKeyStatus?.[provider.envKey];
                 const hasKey = hasSavedKey || !!key.trim();
                 const isVisible = showKeys[provider.envKey];
                 const isSaving = savingKey === provider.envKey;
@@ -495,38 +440,44 @@ export function CommandPalette() {
                       )}
                     </div>
 
-                    {/* API key input */}
-                    <div className="flex gap-1.5 mb-2">
-                      <div className="flex-1 flex items-center rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                        <Key size={12} className="ml-2.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-                        <input
-                          type={isVisible ? 'text' : 'password'}
-                          value={key}
-                          onChange={(e) => setApiKeys((prev) => ({ ...prev, [provider.envKey]: e.target.value }))}
-                          onBlur={() => handleKeyBlur(provider)}
-                          placeholder={hasSavedKey ? 'Saved in secure storage' : provider.envKey}
-                          disabled={!desktopKeyStorage || isSaving}
-                          className="flex-1 text-xs px-2 py-1.5 bg-transparent outline-none font-mono"
-                          style={{ color: 'var(--color-text)' }}
-                        />
-                        <button
-                          onClick={() => setShowKeys((prev) => ({ ...prev, [provider.envKey]: !prev[provider.envKey] }))}
-                          className="px-2 cursor-pointer" style={{ color: 'var(--color-text-tertiary)' }}
-                        >
-                          {isVisible ? <EyeOff size={12} /> : <Eye size={12} />}
-                        </button>
+                    {/* API key input (desktop only) */}
+                    {desktopKeyStorage ? (
+                      <div className="flex gap-1.5 mb-2">
+                        <div className="flex-1 flex items-center rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                          <Key size={12} className="ml-2.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
+                          <input
+                            type={isVisible ? 'text' : 'password'}
+                            value={key}
+                            onChange={(e) => setApiKeys((prev) => ({ ...prev, [provider.envKey]: e.target.value }))}
+                            onBlur={() => handleKeyBlur(provider)}
+                            placeholder={hasSavedKey ? 'Saved in secure storage' : provider.envKey}
+                            disabled={isSaving}
+                            className="flex-1 text-xs px-2 py-1.5 bg-transparent outline-none font-mono"
+                            style={{ color: 'var(--color-text)' }}
+                          />
+                          <button
+                            onClick={() => setShowKeys((prev) => ({ ...prev, [provider.envKey]: !prev[provider.envKey] }))}
+                            className="px-2 cursor-pointer" style={{ color: 'var(--color-text-tertiary)' }}
+                          >
+                            {isVisible ? <EyeOff size={12} /> : <Eye size={12} />}
+                          </button>
+                        </div>
+                        {hasSavedKey && (
+                          <button
+                            onClick={() => handleSaveKey(provider, '')}
+                            disabled={isSaving}
+                            className="px-2 py-1 rounded-lg text-[10px] cursor-pointer"
+                            style={{ color: 'var(--color-error)', border: '1px solid var(--color-error)', opacity: isSaving ? 0.5 : 1 }}
+                          >
+                            {isSaving ? 'Saving' : 'Remove'}
+                          </button>
+                        )}
                       </div>
-                      {hasSavedKey && (
-                        <button
-                          onClick={() => handleSaveKey(provider, '')}
-                          disabled={isSaving}
-                          className="px-2 py-1 rounded-lg text-[10px] cursor-pointer"
-                          style={{ color: 'var(--color-error)', border: '1px solid var(--color-error)', opacity: isSaving ? 0.5 : 1 }}
-                        >
-                          {isSaving ? 'Saving' : 'Remove'}
-                        </button>
-                      )}
-                    </div>
+                    ) : !hasKey ? (
+                      <div className="ml-5 mb-1 text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        Not configured on the server — set {provider.envKey} to enable.
+                      </div>
+                    ) : null}
 
                     {/* Models for this provider (only show if key is set) */}
                     {hasKey && (

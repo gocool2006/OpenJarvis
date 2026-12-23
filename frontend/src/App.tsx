@@ -66,28 +66,29 @@ export default function App() {
   }, [importOverlay]);
 
   // Wait for desktop setup so a startup request cannot clear the models
-  // SetupScreen loaded before handing off to chat.
+  // SetupScreen loaded before handing off to chat. Fetch server info in the
+  // same pass so setModels can default to the server's configured model (e.g.
+  // gpt-6.2-sol on Render) instead of whichever /v1/models entry comes first.
   useEffect(() => {
     if (!setupDone) return;
     let cancelled = false;
     setModelsLoading(true);
-    fetchModels()
-      .then((m) => {
-        if (!cancelled) setModels(m);
-      })
+    (async () => {
+      const [modelsResult, infoResult] = await Promise.allSettled([
+        fetchModels(),
+        fetchServerInfo(),
+      ]);
+      if (cancelled) return;
+      if (infoResult.status === 'fulfilled') setServerInfo(infoResult.value);
       // Preserve models already loaded by setup if this refresh fails.
+      if (modelsResult.status === 'fulfilled') setModels(modelsResult.value);
+    })()
       .catch(() => {})
       .finally(() => {
         if (!cancelled) setModelsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [setupDone, setModels, setModelsLoading]);
-
-  // Fetch server info
-  useEffect(() => {
-    if (!setupDone) return;
-    fetchServerInfo().then(setServerInfo).catch(() => {});
-  }, [setupDone, setServerInfo]);
+  }, [setupDone, setModels, setModelsLoading, setServerInfo]);
 
   // Poll savings and optionally share to Supabase
   useEffect(() => {

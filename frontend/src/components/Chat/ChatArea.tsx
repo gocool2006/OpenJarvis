@@ -8,6 +8,7 @@ import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
+import { ModelPicker } from '../ModelPicker';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -134,8 +135,9 @@ export function ChatArea() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0">
+      {/* Top-right toolbar: model picker + system panel toggle */}
+      <div className="flex items-center justify-end gap-2 px-3 py-1.5 shrink-0">
+        <ModelPicker />
         <button
           onClick={toggleSystemPanel}
           className="p-1.5 rounded-md transition-colors cursor-pointer"

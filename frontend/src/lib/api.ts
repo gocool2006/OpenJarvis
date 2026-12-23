@@ -1,4 +1,5 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
+import { isCloudModelId } from './cloud-models';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { timeZoneHeaders } from './timezone';
@@ -25,6 +26,26 @@ export async function getCloudKeyStatus(): Promise<CloudKeyStatus> {
     return Object.fromEntries(rows.map((row) => [row.key, row.set]));
   } catch (e: any) {
     throw new Error(e?.message ?? e ?? 'Failed to read cloud key status');
+  }
+}
+
+/** Which cloud providers have API keys configured on the server (no secrets).
+ *
+ * Returns null when the server does not expose the status endpoint (older
+ * backend builds), so callers can fall back to assuming keys are present.
+ */
+export async function getServerCloudStatus(): Promise<CloudKeyStatus | null> {
+  try {
+    const res = await apiFetch('/v1/cloud/status');
+    if (!res.ok) return null;
+    const data = await res.json();
+    const providers = data?.providers;
+    if (!providers || typeof providers !== 'object') return null;
+    return Object.fromEntries(
+      Object.entries(providers).map(([key, value]) => [key, Boolean(value)]),
+    );
+  } catch {
+    return null;
   }
 }
 
@@ -270,11 +291,17 @@ export async function deleteModel(modelName: string): Promise<void> {
   }
 }
 
-const _CLOUD_PREFIXES = ['gpt-', 'o1-', 'o3-', 'o4-', 'claude-', 'gemini-', 'openrouter/'];
+const _CLOUD_PREFIXES = ['gpt-', 'o1-', 'o3-', 'o4-', 'claude-', 'gemini-', 'openrouter/', 'atlascloud/', 'codex/'];
 
 export async function preloadModel(modelName: string, owner?: string): Promise<void> {
   // Cloud models don't need Ollama preloading
-  if (owner === 'litellm' || _CLOUD_PREFIXES.some(p => modelName.startsWith(p))) {
+  if (
+    owner === 'litellm' ||
+    owner === 'nim' ||
+    owner === 'cloud' ||
+    isCloudModelId(modelName) ||
+    _CLOUD_PREFIXES.some(p => modelName.startsWith(p))
+  ) {
     return;
   }
   // Trigger Ollama to load the model into memory (empty prompt, no generation).
