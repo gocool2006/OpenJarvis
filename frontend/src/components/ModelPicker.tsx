@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Cloud, Cpu, Loader2, Search } from 'lucide-react';
+import { Check, ChevronDown, Cloud, Cpu, Key, Loader2, Search } from 'lucide-react';
 import { getServerCloudStatus, preloadModel, type CloudKeyStatus } from '../lib/api';
 import { CLOUD_PROVIDERS, findCloudModel } from '../lib/cloud-models';
 import { useAppStore } from '../lib/store';
@@ -7,13 +7,37 @@ import type { ModelInfo } from '../types';
 
 const NIM_OWNER = 'nim';
 
+const VENDOR_NAMES: Record<string, string> = {
+  nvidia: 'NVIDIA',
+  google: 'Google',
+  qwen: 'Qwen',
+  minimaxai: 'MiniMax',
+  moonshotai: 'Moonshot AI',
+  bigcode: 'BigCode',
+  fastino: 'Fastino',
+  'perplexity-ai': 'Perplexity',
+  poolside: 'Poolside',
+  'stepfun-ai': 'StepFun',
+  thinkingmachines: 'Thinking Machines',
+  'z-ai': 'Z AI',
+};
+
+function nimVendorName(id: string): string {
+  const prefix = id.includes('/') ? id.split('/')[0] : 'other';
+  const known = VENDOR_NAMES[prefix];
+  if (known) return known;
+  return prefix.charAt(0).toUpperCase() + prefix.slice(1);
+}
+
 /**
  * Click-to-pick model dropdown for the chat header.
  *
- * Lists cloud models (grouped by provider, with live key status from the
- * server), local/installed models from `/v1/models`, and collapsible NIM
- * entries. Selecting a model switches immediately and remembers it as the
- * default for the next visit.
+ * Every model the server knows about is listed, grouped into categories:
+ * local installed models, cloud models per provider (OpenAI, Google, ...)
+ * and NVIDIA NIM models grouped by vendor. Providers without a server-side
+ * API key are marked "Key needed" but still listed so the full catalogue is
+ * visible in one place. Selecting any row switches immediately and remembers
+ * the choice as the default for the next visit.
  */
 export function ModelPicker() {
   const models = useAppStore((s) => s.models);
@@ -23,7 +47,7 @@ export function ModelPicker() {
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [showNim, setShowNim] = useState(false);
+  const [nimOpen, setNimOpen] = useState(true);
   const [cloudStatus, setCloudStatus] = useState<CloudKeyStatus | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -101,39 +125,82 @@ export function ModelPicker() {
     () => models.filter((m) => m.owned_by === NIM_OWNER),
     [models],
   );
-  const filteredInstalled = installedModels.filter((m) => matches(m.id));
-  const filteredNim = nimModels.filter((m) => matches(m.id));
-  const nimVisible = showNim || q.length > 0;
 
+  const filteredInstalled = installedModels.filter((m) => matches(m.id));
+  const filteredNim = nimModels.filter(
+    (m) => matches(m.id) || matches(nimVendorName(m.id)),
+  );
+
+  const nimGroups = useMemo(() => {
+    const groups = new Map<string, ModelInfo[]>();
+    for (const model of filteredNim) {
+      const vendor = nimVendorName(model.id);
+      const list = groups.get(vendor);
+      if (list) list.push(model);
+      else groups.set(vendor, [model]);
+    }
+    return [...groups.entries()]
+      .map(([vendor, items]) => ({ vendor, items }))
+      .sort((a, b) => b.items.length - a.items.length || a.vendor.localeCompare(b.vendor));
+  }, [filteredNim]);
+
+  const statusKnown = cloudStatus !== null;
   const selectedCloud = findCloudModel(selectedModel);
-  const isCloudSelection = !!selectedCloud;
+  const isNimSelection =
+    !selectedCloud && !!selectedModel && nimModels.some((m) => m.id === selectedModel);
   const displayModel = selectedModel || serverInfo?.model || 'Select model';
 
-  const configuredCloudCount = cloudStatus
-    ? CLOUD_PROVIDERS.filter((p) => cloudStatus[p.envKey]).length
+  // Which API key (if any) the selected model still needs on the server.
+  let missingKey: string | null = null;
+  if (statusKnown) {
+    if (selectedCloud && !cloudStatus?.[selectedCloud.provider.envKey]) {
+      missingKey = selectedCloud.provider.envKey;
+    } else if (isNimSelection && !cloudStatus?.NIM_API_KEY) {
+      missingKey = 'NIM_API_KEY';
+    }
+  }
+  const needsKey = missingKey !== null;
+
+  const readyCloudCount = statusKnown
+    ? CLOUD_PROVIDERS.filter((p) => cloudStatus?.[p.envKey]).length
     : null;
-  const cloudFirst = isCloudSelection || (configuredCloudCount ?? 0) > 0;
 
   const cloudGroups = CLOUD_PROVIDERS.map((provider) => {
-    const statusKnown = cloudStatus !== null;
-    const ready = statusKnown && !!cloudStatus[provider.envKey];
-    const configured = !statusKnown || ready;
     const providerMatches = matches(provider.name);
     const visibleModels = provider.models.filter(
       (m) => providerMatches || matches(m.id) || matches(m.desc),
     );
-    return { provider, configured, ready, statusKnown, visibleModels, providerMatches };
-  }).sort((a, b) => Number(b.configured) - Number(a.configured));
+    const ready = statusKnown && !!cloudStatus?.[provider.envKey];
+    return { provider, ready, visibleModels };
+  }).filter((g) => g.visibleModels.length > 0);
 
-  const hasCloudResults = cloudGroups.some(
-    (g) => (g.configured && g.visibleModels.length > 0) || (!g.configured && q && (g.providerMatches || g.visibleModels.length > 0)),
+  const hasAnyResult =
+    filteredInstalled.length > 0 || cloudGroups.length > 0 || filteredNim.length > 0;
+  const nimExpanded = nimOpen || q.length > 0;
+  const showNimSection = nimModels.length > 0 && (!q || filteredNim.length > 0);
+  const showLocalSection = !q || filteredInstalled.length > 0;
+
+  const keyBadge = (ready: boolean) => (
+    <span
+      className="text-[9px] px-1.5 py-px rounded-full whitespace-nowrap"
+      style={ready
+        ? {
+            color: 'var(--color-success)',
+            background: 'color-mix(in srgb, var(--color-success) 10%, transparent)',
+          }
+        : {
+            color: 'var(--color-warning)',
+            background: 'color-mix(in srgb, var(--color-warning) 12%, transparent)',
+          }}
+    >
+      {ready ? 'Ready' : 'Key needed'}
+    </span>
   );
-  const hasAnyResult = hasCloudResults || filteredInstalled.length > 0 || filteredNim.length > 0;
 
   const renderRow = (
     id: string,
     owner: string,
-    opts: { desc?: string; cloud?: boolean } = {},
+    opts: { desc?: string; cloud?: boolean; needsKey?: boolean } = {},
   ) => {
     const active = id === selectedModel;
     return (
@@ -167,6 +234,9 @@ export function ModelPicker() {
             </span>
           )}
         </span>
+        {opts.needsKey && (
+          <Key size={11} style={{ color: 'var(--color-warning)', flexShrink: 0 }} />
+        )}
         {active && <Check size={13} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />}
       </button>
     );
@@ -185,118 +255,6 @@ export function ModelPicker() {
     </div>
   );
 
-  const cloudSection = hasCloudResults ? (
-    <div>
-      {sectionHeader('Cloud models')}
-      {cloudGroups.map(({ provider, configured, ready, visibleModels, providerMatches }) => {
-        if (!configured) {
-          if (q && !providerMatches && visibleModels.length === 0) return null;
-          return (
-            <div
-              key={provider.name}
-              className="flex items-center gap-2 px-3 py-1 text-[11px]"
-              style={{ color: 'var(--color-text-tertiary)' }}
-            >
-              <Cloud size={12} style={{ flexShrink: 0 }} />
-              <span className="truncate">
-                {provider.name} — not configured{' '}
-                <span style={{ opacity: 0.7 }}>(set {provider.envKey} on the server)</span>
-              </span>
-            </div>
-          );
-        }
-        if (visibleModels.length === 0) return null;
-        return (
-          <div key={provider.name}>
-            <div className="flex items-center gap-1.5 px-3 pt-1.5 pb-0.5">
-              <span className="text-[10px] font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
-                {provider.name}
-              </span>
-              {ready && (
-                <span
-                  className="text-[9px] px-1.5 rounded-full"
-                  style={{
-                    color: 'var(--color-success)',
-                    background: 'color-mix(in srgb, var(--color-success) 10%, transparent)',
-                  }}
-                >
-                  Ready
-                </span>
-              )}
-            </div>
-            {visibleModels.map((model) =>
-              renderRow(model.id, 'cloud', { desc: model.desc, cloud: true }),
-            )}
-          </div>
-        );
-      })}
-    </div>
-  ) : null;
-
-  const installedSection = (filteredInstalled.length > 0 || nimModels.length > 0) ? (
-    <div>
-      {sectionHeader(
-        'Installed models',
-        filteredInstalled.length > 0 ? String(filteredInstalled.length) : undefined,
-      )}
-      {filteredInstalled.length === 0 ? (
-        q ? null : (
-          <div className="px-3 py-1 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
-            No local models
-          </div>
-        )
-      ) : (
-        filteredInstalled.map((model: ModelInfo) =>
-          renderRow(model.id, model.owned_by, {
-            cloud: model.owned_by === 'litellm',
-          }),
-        )
-      )}
-      {nimModels.length > 0 && (
-        <div className="mt-1" style={{ borderTop: '1px solid var(--color-border)' }}>
-          {q ? (
-            filteredNim.length > 0 && (
-              <>
-                <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-tertiary)' }}>
-                  NIM models ({filteredNim.length})
-                </div>
-                {filteredNim.map((model) =>
-                  renderRow(model.id, model.owned_by, { cloud: true }),
-                )}
-              </>
-            )
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setShowNim((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 text-[11px] cursor-pointer"
-                style={{ color: 'var(--color-text-secondary)' }}
-              >
-                <span>{showNim ? 'Hide' : 'Show'} NIM models ({nimModels.length})</span>
-                <ChevronDown
-                  size={12}
-                  style={{ transform: showNim ? 'rotate(180deg)' : 'none', transition: 'transform 120ms' }}
-                />
-              </button>
-              {nimVisible && filteredNim.map((model) =>
-                renderRow(model.id, model.owned_by, { cloud: true }),
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  ) : null;
-
-  const modelLoadingIndicator = modelLoading ? (
-    <Loader2 size={13} className="animate-spin" style={{ color: 'var(--color-accent)' }} />
-  ) : isCloudSelection ? (
-    <Cloud size={13} style={{ color: 'var(--color-accent)' }} />
-  ) : (
-    <Cpu size={13} />
-  );
-
   return (
     <div ref={rootRef} className="relative">
       <button
@@ -312,10 +270,21 @@ export function ModelPicker() {
           color: 'var(--color-text-secondary)',
         }}
       >
-        {modelLoadingIndicator}
+        {modelLoading ? (
+          <Loader2 size={13} className="animate-spin" style={{ color: 'var(--color-accent)' }} />
+        ) : selectedCloud || isNimSelection ? (
+          <Cloud size={13} style={{ color: 'var(--color-accent)' }} />
+        ) : (
+          <Cpu size={13} />
+        )}
         <span className="truncate" style={{ color: 'var(--color-text)', fontWeight: 500 }}>
           {displayModel}
         </span>
+        {needsKey && (
+          <span title={`Needs ${missingKey} on the server`} className="flex items-center" style={{ flexShrink: 0 }}>
+            <Key size={11} style={{ color: 'var(--color-warning)' }} />
+          </span>
+        )}
         <ChevronDown
           size={13}
           style={{
@@ -331,7 +300,7 @@ export function ModelPicker() {
           role="listbox"
           className="absolute right-0 top-full mt-1.5 z-50 rounded-xl overflow-hidden"
           style={{
-            width: 340,
+            width: 350,
             maxWidth: 'calc(100vw - 24px)',
             background: 'var(--color-surface)',
             border: '1px solid var(--color-border)',
@@ -349,22 +318,114 @@ export function ModelPicker() {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search models..."
+                placeholder="Search all models..."
                 className="flex-1 bg-transparent outline-none text-xs"
                 style={{ color: 'var(--color-text)' }}
               />
             </div>
           </div>
 
-          <div className="overflow-y-auto py-1.5" style={{ maxHeight: 380 }}>
+          <div className="overflow-y-auto py-1" style={{ maxHeight: 420 }}>
             {!hasAnyResult ? (
               <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 No models match &ldquo;{query.trim()}&rdquo;
               </div>
-            ) : cloudFirst ? (
-              <>{cloudSection}{installedSection}</>
             ) : (
-              <>{installedSection}{cloudSection}</>
+              <>
+                {showLocalSection && (
+                  <div>
+                    {sectionHeader(
+                      'Local models',
+                      `${installedModels.length} installed`,
+                    )}
+                    {filteredInstalled.length === 0 ? (
+                      <div className="px-3 pb-1.5 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                        No local models on this server
+                      </div>
+                    ) : (
+                      filteredInstalled.map((model: ModelInfo) =>
+                        renderRow(model.id, model.owned_by, {
+                          cloud: model.owned_by === 'litellm',
+                        }),
+                      )
+                    )}
+                  </div>
+                )}
+
+                {cloudGroups.length > 0 && (
+                  <div style={{ borderTop: '1px solid var(--color-border)', marginTop: 4 }}>
+                    {sectionHeader(
+                      'Cloud models',
+                      readyCloudCount !== null
+                        ? `${readyCloudCount} of ${CLOUD_PROVIDERS.length} providers ready`
+                        : undefined,
+                    )}
+                    {cloudGroups.map(({ provider, ready, visibleModels }) => (
+                      <div key={provider.name}>
+                        <div className="flex items-center gap-1.5 px-3 pt-1.5 pb-0.5 min-w-0">
+                          <span className="text-[10px] font-medium shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
+                            {provider.name}
+                          </span>
+                          {statusKnown && keyBadge(ready)}
+                          {statusKnown && !ready && (
+                            <span
+                              className="text-[9px] truncate"
+                              style={{ color: 'var(--color-text-tertiary)', opacity: 0.8 }}
+                              title={`Set ${provider.envKey} in the server environment to enable these models`}
+                            >
+                              set {provider.envKey} on server
+                            </span>
+                          )}
+                        </div>
+                        {visibleModels.map((model) =>
+                          renderRow(model.id, 'cloud', {
+                            desc: model.desc,
+                            cloud: true,
+                            needsKey: statusKnown && !ready,
+                          }),
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {showNimSection && (
+                  <div style={{ borderTop: '1px solid var(--color-border)', marginTop: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => setNimOpen((v) => !v)}
+                      className="w-full flex items-center gap-1.5 px-3 pt-2 pb-1 cursor-pointer"
+                    >
+                      <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-tertiary)' }}>
+                        NVIDIA NIM ({q ? filteredNim.length : nimModels.length})
+                      </span>
+                      {statusKnown && keyBadge(!!cloudStatus?.NIM_API_KEY)}
+                      <span className="flex-1" />
+                      <ChevronDown
+                        size={12}
+                        style={{
+                          color: 'var(--color-text-tertiary)',
+                          transform: nimExpanded ? 'rotate(180deg)' : 'none',
+                          transition: 'transform 120ms',
+                        }}
+                      />
+                    </button>
+                    {nimExpanded && nimGroups.map(({ vendor, items }) => (
+                      <div key={vendor}>
+                        <div className="px-4 pt-1.5 pb-0.5 text-[10px] font-medium" style={{ color: 'var(--color-text-tertiary)' }}>
+                          {vendor} ({items.length})
+                        </div>
+                        {items.map((model) =>
+                          renderRow(model.id, NIM_OWNER, {
+                            cloud: true,
+                            needsKey: statusKnown && !cloudStatus?.NIM_API_KEY,
+                          }),
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -372,12 +433,20 @@ export function ModelPicker() {
             className="flex items-center justify-between gap-2 px-3 py-2 text-[10px]"
             style={{ borderTop: '1px solid var(--color-border)', color: 'var(--color-text-tertiary)' }}
           >
-            <span>Click a model to switch</span>
-            {configuredCloudCount !== null && (
-              <span>
-                {configuredCloudCount} cloud provider{configuredCloudCount === 1 ? '' : 's'} ready
+            <span className="whitespace-nowrap">Click a model to switch</span>
+            {missingKey ? (
+              <span
+                className="truncate"
+                style={{ color: 'var(--color-warning)' }}
+                title={`Set ${missingKey} on the server to use ${displayModel}`}
+              >
+                Needs {missingKey} on server
               </span>
-            )}
+            ) : readyCloudCount !== null ? (
+              <span className="whitespace-nowrap">
+                {readyCloudCount} cloud provider{readyCloudCount === 1 ? '' : 's'} ready
+              </span>
+            ) : null}
           </div>
         </div>
       )}

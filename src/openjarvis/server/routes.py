@@ -1355,6 +1355,7 @@ async def cloud_key_status() -> dict:
             "GEMINI_API_KEY": _has("GEMINI_API_KEY", "GOOGLE_API_KEY"),
             "OPENROUTER_API_KEY": _has("OPENROUTER_API_KEY"),
             "ATLASCLOUD_API_KEY": _has("ATLASCLOUD_API_KEY"),
+            "NIM_API_KEY": _has("NIM_API_KEY"),
         }
     }
 
