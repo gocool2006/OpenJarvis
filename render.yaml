@@ -9,13 +9,15 @@ services:
     region: oregon
     dockerfilePath: ./deploy/docker/Dockerfile
     dockerContext: .
-    # Override the Dockerfile CMD while preserving its `jarvis` entrypoint.
+    # Render's Docker Command replaces BOTH the Dockerfile CMD and ENTRYPOINT,
+    # so invoke the installed `jarvis` console script by its full path instead
+    # of relying on the image's `ENTRYPOINT ["jarvis"]`.
     # Render's default web-service port is 10000. Pin PORT and the CLI argument
     # to that same value because Docker commands do not interpolate `$PORT`.
     # Pin a cloud model as well as the engine. The repository's default model
     # is local-only, so omitting this would make `jarvis serve` reject the
     # otherwise healthy cloud engine during startup.
-    dockerCommand: serve --host 0.0.0.0 --port 10000 --engine cloud --model gpt-6.2-sol
+    dockerCommand: /usr/local/bin/jarvis serve --host 0.0.0.0 --port 10000 --engine cloud --model gpt-6.2-sol
     healthCheckPath: /health
     autoDeploy: true
     envVars:
