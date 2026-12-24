@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from openjarvis import __version__ as _oj_version
 from openjarvis.server.analytics_routes import (
     configure_analytics,
     stop_analytics,
@@ -249,7 +250,7 @@ def create_app(
     app = FastAPI(
         title="OpenJarvis API",
         description="OpenAI-compatible API server for OpenJarvis",
-        version="0.1.0",
+        version=_oj_version,
     )
 
     from fastapi.middleware.cors import CORSMiddleware
@@ -291,6 +292,7 @@ def create_app(
         getattr(agent, "agent_id", None) if agent else None
     )
     app.state.channel_bridge = channel_bridge
+    app.state.started_at = time.time()
     app.state.config = config
     app.state._memory_backend_lock = threading.Lock()
     app.state.memory_backend = memory_backend

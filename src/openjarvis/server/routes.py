@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 import uuid
 import weakref
 from collections.abc import Iterator
@@ -32,6 +33,21 @@ from openjarvis.server.models import (
 )
 
 router = APIRouter()
+
+
+def _server_version() -> str:
+    """Version of the running OpenJarvis package (from installed metadata)."""
+    from openjarvis import __version__
+
+    return __version__
+
+
+def _server_uptime(app) -> float:
+    """Seconds since this server application finished starting."""
+    started = getattr(app.state, "started_at", None)
+    if not started:
+        return 0.0
+    return max(0.0, time.time() - float(started))
 
 
 def _to_messages(chat_messages) -> list[Message]:
@@ -1533,6 +1549,8 @@ async def server_info(request: Request):
         "model": getattr(request.app.state, "model", ""),
         "agent": agent_id,
         "engine": getattr(request.app.state, "engine_name", ""),
+        "version": _server_version(),
+        "uptime_seconds": _server_uptime(request.app),
     }
 
 
@@ -1543,7 +1561,16 @@ async def health(request: Request):
     healthy = engine.health()
     if not healthy:
         raise HTTPException(status_code=503, detail="Engine unhealthy")
-    return {"status": "ok"}
+    agent = getattr(request.app.state, "agent", None)
+    return {
+        "status": "ok",
+        "version": _server_version(),
+        "model": getattr(request.app.state, "model", ""),
+        "agent": getattr(agent, "agent_id", None)
+        or getattr(request.app.state, "agent_name", None),
+        "engine": getattr(request.app.state, "engine_name", ""),
+        "uptime_seconds": _server_uptime(request.app),
+    }
 
 
 # ---------------------------------------------------------------------------

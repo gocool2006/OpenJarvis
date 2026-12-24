@@ -9,3 +9,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** Injected by Vite from frontend/package.json (see vite.config.ts define). */
+declare const __APP_VERSION__: string;
